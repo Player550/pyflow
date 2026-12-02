@@ -1,7 +1,7 @@
-# PyFlow - laboratoria 1 i 2
+# PyFlow - laboratoria 1, 2 i 3
 
 Pakiet dla Pythona 3.11+ w układzie `src/`: modele zadań, walidacja DAG,
-planowanie i synchroniczne wykonanie workflowu.
+planowanie oraz synchroniczne i asynchroniczne wykonanie workflowu.
 
 ## Instalacja i testy
 
@@ -123,3 +123,77 @@ Dla przykładowego CSV wynik to 3 poprawne i 2 odrzucone rekordy, Kawa: 37.50,
 Herbata: 24.00, łącznie 61.50. JSON jest deterministyczny; czasy w osobnym
 raporcie tekstowym zmieniają się między uruchomieniami. Test integracyjny
 sprawdza zarówno API przykładu, jak i uruchomienie skryptu oraz oba pliki wyjściowe.
+## Współbieżność, retry i timeout (laboratorium 3)
+
+```python
+import asyncio
+from pyflow import Task, Workflow, async_run, format_report
+
+async def fetch(inputs, params):
+    await asyncio.sleep(0)
+    return params["value"]
+
+workflow = Workflow()
+workflow.add_task(Task("a", fetch, params={"value": 3}, retries=2, timeout=1.0))
+workflow.add_task(Task("b", lambda inputs, params: 4, timeout=1.0))
+workflow.add_task(Task("sum", lambda inputs, params: sum(inputs.values()),
+                       frozenset({"a", "b"})))
+result = asyncio.run(async_run(workflow, max_concurrency=2, base_delay=0.1))
+assert result.outputs["sum"] == 7
+print(format_report(result))
+```
+
+W istniejącej pętli zdarzeń użyj `await async_run(...)`, zamiast `asyncio.run`.
+Wynikiem jest ten sam `RunResult` co w silniku synchronicznym. Silnik wywołuje
+publiczne `execution_layers`; kolejna warstwa zaczyna się dopiero po zakończeniu
+całej poprzedniej. Wyniki i stany są scalane w kolejności nazw po zebraniu warstwy.
+Semafor obejmuje całe wykonanie zadania, łącznie z retry i backoffem.
+`max_concurrency` musi być dodatnią liczbą całkowitą; domyślnie wynosi 4.
+
+Funkcje `async def` i obiekty z asynchronicznym `__call__` są wywoływane w pętli
+i oczekiwane. Pozostałe callable są wywoływane przez `asyncio.to_thread`.
+Silnik sprawdza także zwrócony obiekt przez `inspect.isawaitable`: dzięki temu
+obsługuje dekoratory synchroniczne zwracające korutynę oraz `functools.partial`.
+Dekorator, który sam wykonuje blokujący kod wewnątrz `async def`, nadal musi
+zadbać o jego przeniesienie do wątku. Callable nie muszą mieć zwykłego podpisu,
+ale muszą przyjmować dwa argumenty kontraktu: `inputs` i `params`.
+
+`Task.retries` jest liczbą dodatkowych prób (domyślnie 0), a `timeout` dodatnim,
+skończonym limitem sekund dla pojedynczej próby albo `None`. Błędy konfiguracji
+są odrzucane przed wykonaniem. Łączna liczba prób wynosi najwyżej `retries + 1`.
+Ponawiane są zwykłe wyjątki wykonania oraz timeouty; błędy grafu i anulowanie
+nie podlegają retry. Po wyczerpaniu prób obowiązuje polityka z labu 2:
+zależne kroki są pomijane, niezależne gałęzie kończą pracę, a końcowy
+`TaskExecutionError` udostępnia pełny raport i łańcuch przyczyny.
+
+Domyślny backoff wynosi `base_delay * 2**attempt`, gdzie `attempt` zaczyna się
+od 0 po pierwszej awarii. Dodatkowa polityka `retry_policy="fixed"` stosuje
+stałe `base_delay`. Opóźnienie musi być nieujemne i skończone. Testy mogą ustawić
+`base_delay=0` albo wstrzyknąć asynchroniczną funkcję `sleep(delay)`; testy obu
+polityk zapisują opóźnienia bez rzeczywistego czekania.
+
+Timeout korutyny anuluje jej bieżącą próbę. Wątku Pythona nie można bezpiecznie
+zatrzymać: po przekroczeniu timeoutu silnik czeka na zakończenie wywołania sync,
+zachowując semafor, i dopiero potem zapisuje `TimeoutError` lub ponawia próbę.
+Dlatego czas zakończenia funkcji sync może przekroczyć jej timeout; nie jest to
+twardy limit czasu całego przebiegu. Nie dochodzi jednak do nakładania się jej
+prób ani przekroczenia limitu fizycznie działających wywołań. Funkcje blokujące
+powinny mieć własne limity operacji; do wymuszonego zatrzymania potrzebne byłyby
+osobne procesy. Anulowanie również czeka na posprzątanie rozpoczętych wątków.
+
+`asyncio.CancelledError` jest propagowany, a pozostałe zadania bieżącej warstwy
+są anulowane i oczekiwane. Nie jest zamieniany na `FAILED` ani ponawiany.
+`TaskState.attempts` podaje liczbę wywołań, `attempt_errors` przechowuje błędy
+kolejnych nieudanych prób, a `error` wyłącznie końcową awarię. Udane zadanie
+po retry ma `error=None`; pominięte ma 0 prób. Raport tekstowy zawiera próby
+i końcowy błąd. Czas zadania obejmuje próby, backoff i sprzątanie, ale nie czas
+oczekiwania na semafor; czas całego przebiegu obejmuje również to oczekiwanie.
+
+`run` zachowuje kontrakt z labu 2: wykonuje funkcje synchroniczne po jednej próbie,
+bez egzekwowania timeout i retry. Te ustawienia obsługuje `async_run`, również
+dla workflowów zawierających wyłącznie funkcje synchroniczne.
+
+Testy z `tests/test_async_engine.py` nie wymagają sieci ani dodatkowej wtyczki
+do pytest: korzystają z `asyncio.run`, kontrolowanych zdarzeń i krótkich timeoutów.
+Sprawdzają limit i barierę warstw, callable i dekoratory, obie polityki retry,
+timeout, anulowanie, sprzątanie wątków oraz pomijanie zależnych zadań.
