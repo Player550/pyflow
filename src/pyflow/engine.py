@@ -31,6 +31,7 @@ def run(workflow: Workflow) -> RunResult:
         inputs = {dep: result.outputs[dep] for dep in sorted(task.dependencies)}
         state.status = TaskStatus.RUNNING
         state.started_at = perf_counter()
+        state.attempts = 1
         try:
             output = task.function(inputs, task.params)
         except Exception as exc:
@@ -38,6 +39,7 @@ def run(workflow: Workflow) -> RunResult:
             # KeyboardInterrupt i SystemExit pozostają nieprzechwycone.
             state.status = TaskStatus.FAILED
             state.error = exc
+            state.attempt_errors.append(exc)
             failures.append((name, exc))
         else:
             state.status = TaskStatus.SUCCEEDED
