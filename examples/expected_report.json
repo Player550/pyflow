@@ -1,0 +1,9 @@
+{
+  "accepted_records": 3,
+  "by_product": {
+    "Herbata": "24.00",
+    "Kawa": "37.50"
+  },
+  "rejected_records": 2,
+  "total": "61.50"
+}
