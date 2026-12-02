@@ -4,9 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyflow-lab"
-version = "0.1.0"
-description = "Model workflowu i deterministyczne planowanie DAG"
+version = "0.4.0"
+description = "Definiowanie, planowanie i wykonywanie workflowów DAG z CLI"
+readme = "README.md"
 requires-python = ">=3.11"
+
+[project.scripts]
+pyflow = "pyflow.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
