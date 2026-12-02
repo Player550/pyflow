@@ -4,5 +4,6 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 build/
-dist/report.json
+dist/
+report.json
 run_report.txt
