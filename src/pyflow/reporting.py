@@ -12,12 +12,8 @@ def format_report(result: RunResult) -> str:
             diagnostic = f"{type(state.error).__name__}: {state.error}"
         elif state.skipped_dependencies:
             diagnostic = "Niespełnione zależności: " + ", ".join(state.skipped_dependencies)
-        diagnostic = diagnostic.replace("
-", " ").replace("
-", " ")
+        diagnostic = diagnostic.replace("\r", " ").replace("\n", " ")
         lines.append(f"{name} | {state.status.value} | {duration} | {diagnostic}")
     lines.append(f"Cały przebieg: {result.duration:.6f} s")
     lines.append(f"Sukces: {'tak' if result.succeeded else 'nie'}")
-    return "
-".join(lines) + "
-"
+    return "\n".join(lines) + "\n"
