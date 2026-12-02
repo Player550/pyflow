@@ -1,7 +1,8 @@
-# PyFlow - laboratoria 1, 2 i 3
+# PyFlow - laboratoria 1, 2, 3 i 4
 
 Pakiet dla Pythona 3.11+ w układzie `src/`: modele zadań, walidacja DAG,
-planowanie oraz synchroniczne i asynchroniczne wykonanie workflowu.
+planowanie oraz synchroniczne i asynchroniczne wykonanie workflowu. Wersja 0.4.0
+udostępnia także komendę `pyflow` opartą na standardowym `argparse`.
 
 ## Instalacja i testy
 
@@ -197,3 +198,96 @@ Testy z `tests/test_async_engine.py` nie wymagają sieci ani dodatkowej wtyczki
 do pytest: korzystają z `asyncio.run`, kontrolowanych zdarzeń i krótkich timeoutów.
 Sprawdzają limit i barierę warstw, callable i dekoratory, obie polityki retry,
 timeout, anulowanie, sprzątanie wątków oraz pomijanie zależnych zadań.
+## CLI i instalacja użytkownika (laboratorium 4)
+
+Powyższe `pip install -e ".[dev]"` jest instalacją deweloperską editable:
+zmiany w `src/` są widoczne od razu. Użytkownik może zainstalować pakiet zwyczajnie,
+z katalogu sklonowanego repozytorium:
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .
+.\.venv\Scripts\Activate.ps1
+pyflow --help
+pyflow validate examples/sales_workflow.py
+pyflow plan examples/sales_workflow.py
+pyflow run examples/sales_workflow.py --max-concurrency 4
+```
+
+Jeżeli aktywacja środowiska nie jest dostępna, zamiast `pyflow` użyj
+`.\.venv\Scripts\pyflow.exe` albo `.\.venv\Scripts\python.exe -m pyflow`.
+Na Linux/macOS odpowiednikiem katalogu `Scripts` jest `bin`.
+Do uruchomienia całego zestawu testów wystarczy jedna komenda `python -m pytest`,
+po instalacji zależności testowych przez `python -m pip install ".[dev]"`.
+
+`validate` buduje i waliduje definicję bez wykonywania funkcji zadań.
+`plan` pokazuje deterministyczną kolejność i warstwy. `run` korzysta z `async_run`,
+więc obsługuje funkcje sync i async, retry, timeout oraz limit współbieżności.
+Wypisuje status każdego zadania, liczbę prób, diagnostykę i status całego przebiegu.
+`--verbose` można podać przed podkomendą lub po niej, np.:
+
+```powershell
+pyflow --verbose run examples/sales_workflow.py --max-concurrency 2
+```
+
+Zwięzłe podsumowanie i plan trafiają na stdout, a komunikaty błędów na stderr.
+Bez `--verbose` CLI nie wypisuje tracebacków. Szczegóły ładowania i pełne
+łańcuchy wyjątków zapisuje logger `pyflow.cli` na stderr na poziomie DEBUG
+po włączeniu `--verbose`. Biblioteka nie konfiguruje logowania przy imporcie.
+
+Stabilne kody zakończenia:
+
+| Kod | Znaczenie |
+| --- | --- |
+| 0 | Sukces, także pusty workflow |
+| 2 | Błędne argumenty, brak pliku, błąd importu lub brak funkcji budującej |
+| 3 | Błędna definicja grafu lub niepoprawny typ wyniku funkcji budującej |
+| 4 | Co najmniej jedno zadanie zakończyło się awarią |
+| 130 | Przerwanie przez użytkownika (Ctrl+C) |
+
+## Format pliku workflowu
+
+CLI przyjmuje ścieżkę do zaufanego pliku `.py`, który udostępnia bezargumentową
+funkcję `build_workflow()` zwracającą `Workflow`. Plik może importować moduły
+z własnego katalogu; podczas ładowania katalog ten jest tymczasowo dodany do
+`sys.path`. Funkcje zadań powinny być definiowane lub importowane w tym module.
+Budowanie definicji nie powinno wykonywać pracy należącej do zadań.
+
+```python
+from pyflow import Task, Workflow
+
+def build_workflow() -> Workflow:
+    workflow = Workflow()
+    workflow.add_task(Task("hello", lambda inputs, params: "gotowe"))
+    return workflow
+```
+
+`examples/sales_workflow.py` adaptuje pipeline z labu 2 do tego formatu.
+Odczytuje dołączony `sales.csv`, a `report.json` zapisuje w bieżącym katalogu
+uruchomienia CLI. Oczekiwany wynik jest w `examples/expected_report.json`:
+3 przyjęte rekordy, 2 odrzucone i łączna kwota 61.50. Przykład działa offline.
+Sama walidacja i podgląd planu nie zapisują raportu JSON.
+
+## Architektura i znane ograniczenia
+
+Modele, planowanie, wykonanie, formatowanie i CLI są osobnymi modułami.
+Planer jest jedynym miejscem obsługi zależności grafu; oba silniki korzystają
+z jego publicznego API. CLI tylko ładuje definicję, wybiera operację i tłumaczy
+wynik lub wyjątek na komunikat i kod wyjścia. Dzięki temu API jest użyteczne
+również bez terminala, a testy silnika nie zależą od formatowania CLI.
+
+- Pliki workflowu to wykonywalny Python, nie format bezpiecznych danych.
+  Ładuj wyłącznie zaufane pliki; import i `build_workflow()` mogą mieć skutki uboczne.
+- Workflow jest budowany w pamięci, bez zapisu stanu, cache, checkpointów
+  ani wznowienia po zamknięciu procesu. Bieżące wyniki mogą być dowolnymi obiektami
+  Pythona; nie są automatycznie serializowane.
+- Funkcje sync działają w wątkach i nie można ich bezpiecznie przerwać; opis
+  timeoutu i anulowania z labu 3 obowiązuje również w CLI. Korutyny wymagają
+  współpracującego anulowania. Retry może powtórzyć skutki uboczne zadania,
+  dlatego ponawiane operacje powinny być idempotentne.
+- Limit współbieżności dotyczy jednego przebiegu. Bariera warstw może opóźniać
+  gotowe zadanie do zakończenia wolniejszej, niezależnej gałęzi tej samej warstwy.
+- Nie zmieniaj definicji workflowu podczas wykonania ani współdzielonych
+  mutowalnych wyników bez własnej synchronizacji.
+- Instalacja buduje komendę dla bieżącego środowiska Pythona. Repozytorium
+  zawiera przykład i dane; sam wheel instaluje bibliotekę oraz CLI.
