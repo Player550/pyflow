@@ -21,6 +21,8 @@ class TaskState:
     output: Any = None
     error: Exception | None = None
     skipped_dependencies: tuple[str, ...] = ()
+    attempts: int = 0
+    attempt_errors: list[Exception] = field(default_factory=list)
 
     @property
     def duration(self) -> float | None:
